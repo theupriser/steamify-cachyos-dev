@@ -1,10 +1,11 @@
 #!/bin/bash
 # Quiet mode for testing on the real Steam Machine while someone else is watching the TV.
-#   scripts/quiet-mode.sh on       HDMI-CEC off, the USB speakers (Teufel Concept 8) off, sound to the machine's HDMI output
-#   scripts/quiet-mode.sh off      puts back what was there when it was turned on (CEC may wake the TV: nobody watching then)
+#   scripts/quiet-mode.sh video    video quiet: HDMI-CEC off, so the machine can't wake or switch the TV; sound as normal
+#   scripts/quiet-mode.sh all      video and sound quiet: also the USB speakers (Teufel Concept 8) off, sound to HDMI ("on" too)
+#   scripts/quiet-mode.sh off      not quiet: what was there before (CEC may wake the TV: nobody watching then)
 #   scripts/quiet-mode.sh status
 # Run on the machine as the session user (needs passwordless sudo). From another computer:
-#   ssh steammachine bash -s -- on < scripts/quiet-mode.sh
+#   ssh steammachine bash -s -- all < scripts/quiet-mode.sh
 # It does not stop the picture: a reboot or a gaming-session restart still interrupts the HDMI signal.
 # Env: QUIET_SPEAKERS (card name pattern, default concept_8), QUIET_STATE, QUIET_BLACKLIST.
 set -uo pipefail
@@ -37,40 +38,46 @@ save() {
     } > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
 }
 
-quiet_on() {
-    local c sink i
-    if [[ -f "$STATE" ]]; then
-        echo "Already on: keeping the settings saved the first time."
-    else
-        save || die "couldn't save the current settings: nothing changed"
-    fi
+mode_now() {
+    # not quiet: off. State without a mode file: made by the first version, which did everything.
+    [[ -f "$STATE" ]] || { echo off; return; }
+    cat "$STATE.mode" 2>/dev/null || echo all
+}
+
+cec_off() {
     systemctl --user stop "${UNITS[@]}" 2>/dev/null
     systemctl --user mask "${UNITS[@]}" >/dev/null 2>&1 || die "couldn't mask the CEC services"
     printf '# Steamify quiet mode: HDMI-CEC off. Removed by scripts/quiet-mode.sh off.\nblacklist %s\ninstall %s /bin/false\n' "$MODULE" "$MODULE" |
         sudo tee "$BLACKLIST" >/dev/null || die "couldn't write $BLACKLIST"
     if module_loaded; then sudo modprobe -r "$MODULE" || die "couldn't unload $MODULE"; fi
-    c="$(card)"; [[ -n "$c" ]] && pactl set-card-profile "$c" off
-    for i in 1 2 3 4 5; do sink="$(hdmi_sink)"; [[ -n "$sink" ]] && break; sleep 1; done
-    if [[ -n "$sink" ]]; then pactl set-default-sink "$sink"; pactl set-sink-mute "$sink" 0; else echo "No HDMI sound output found." >&2; fi
-    quiet_status
 }
 
-quiet_off() {
-    [[ -f "$STATE" ]] || die "not on (no saved settings in $STATE)"
+cec_restore() {
     local kind a b c
     local -a start=()
     sudo rm -f "$BLACKLIST" || die "couldn't remove $BLACKLIST"
     grep -qx 'module loaded' "$STATE" && { sudo modprobe "$MODULE" || echo "couldn't load $MODULE: reboot to get it back" >&2; }
     while read -r kind a b c; do
-        case "$kind" in
-            unit)
-                [[ "$b" == masked* ]] || systemctl --user unmask "$a" >/dev/null 2>&1
-                [[ "$c" == active ]] && start+=("$a") ;;
-            card) pactl set-card-profile "$a" "$b" ;;
-        esac
+        [[ "$kind" == unit ]] || continue
+        [[ "$b" == masked* ]] || systemctl --user unmask "$a" >/dev/null 2>&1
+        [[ "$c" == active ]] && start+=("$a")
     done < "$STATE"
     systemctl --user daemon-reload
     [[ ${#start[@]} -gt 0 ]] && systemctl --user start "${start[@]}"
+}
+
+sound_off() {
+    local c sink i
+    c="$(card)"; [[ -n "$c" ]] && pactl set-card-profile "$c" off
+    for i in 1 2 3 4 5; do sink="$(hdmi_sink)"; [[ -n "$sink" ]] && break; sleep 1; done
+    if [[ -n "$sink" ]]; then pactl set-default-sink "$sink"; pactl set-sink-mute "$sink" 0; else echo "No HDMI sound output found." >&2; fi
+}
+
+sound_restore() {
+    local kind a b c
+    while read -r kind a b c; do
+        [[ "$kind" == card ]] && pactl set-card-profile "$a" "$b"
+    done < "$STATE"
     sleep 2   # the speakers' sink appears a moment after their profile is back
     while read -r kind a b c; do
         case "$kind" in
@@ -78,13 +85,32 @@ quiet_off() {
             hdmimute) pactl set-sink-mute "$a" "$([[ "$b" == yes ]] && echo 1 || echo 0)" ;;
         esac
     done < "$STATE"
-    rm -f "$STATE"
+}
+
+quiet_on() {
+    # quiet_on video|all
+    local was; was="$(mode_now)"
+    if [[ "$was" == off ]]; then
+        save || die "couldn't save the current settings: nothing changed"
+    fi
+    echo "$1" > "$STATE.mode"
+    cec_off
+    if [[ "$1" == all ]]; then sound_off; elif [[ "$was" == all ]]; then sound_restore; fi
+    quiet_status
+}
+
+quiet_off() {
+    local was; was="$(mode_now)"
+    [[ "$was" != off ]] || die "not on (no saved settings in $STATE)"
+    cec_restore
+    [[ "$was" == all ]] && sound_restore   # video mode never touched the sound: leave what was chosen meanwhile
+    rm -f "$STATE" "$STATE.mode"
     quiet_status
 }
 
 quiet_status() {
     local u c
-    [[ -f "$STATE" ]] && echo "quiet mode: on" || echo "quiet mode: off"
+    case "$(mode_now)" in video) echo "quiet mode: video" ;; all) echo "quiet mode: video and sound" ;; *) echo "quiet mode: off" ;; esac
     echo "CEC driver: $(module_loaded && echo loaded || echo 'not loaded')"
     for u in "${UNITS[@]}"; do echo "  $u: $(systemctl --user is-enabled "$u" 2>/dev/null || true), $(systemctl --user is-active "$u" 2>/dev/null || true)"; done
     c="$(card)"; [[ -n "$c" ]] && echo "speakers: $(profile_of "$c")"
@@ -92,8 +118,9 @@ quiet_status() {
 }
 
 case "${1:-status}" in
-    on) quiet_on ;;
+    video) quiet_on video ;;
+    all|on) quiet_on all ;;
     off) quiet_off ;;
     status) quiet_status ;;
-    *) die "usage: $0 on|off|status" ;;
+    *) die "usage: $0 video|all|off|status" ;;
 esac

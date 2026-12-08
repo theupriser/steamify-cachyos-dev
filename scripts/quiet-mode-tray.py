@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Taskbar (system tray) icon for quiet mode on the Steam Machine's KDE desktop: shows on/off and switches it.
 
-It only calls quiet-mode.sh (next to this file); the state is whether that script's state file exists.
+It only calls quiet-mode.sh (next to this file); the mode comes from that script's state files.
   quiet-mode-tray.py              run the tray icon
   quiet-mode-tray.py --install    start it at every desktop login (an autostart entry)
   quiet-mode-tray.py --uninstall
@@ -28,19 +28,32 @@ if '--uninstall' in sys.argv:
     sys.exit(0)
 
 from PySide6.QtCore import QLockFile, QProcess, QRectF, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 
-def icon(on):
-    """A filled orange badge with a Q when on, a grey ring when off: readable without hovering."""
+NAMES = {'off': 'Not quiet', 'video': 'Video quiet', 'all': 'Video and sound quiet'}
+
+
+def mode_now():
+    if not STATE.exists():
+        return 'off'
+    try:
+        return Path(f'{STATE}.mode').read_text().strip() or 'all'
+    except OSError:
+        return 'all'
+
+
+def icon(mode):
+    """Grey ring: not quiet. Blue "V": video quiet. Orange "Q": video and sound quiet."""
+    on = mode != 'off'
     pm = QPixmap(64, 64)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
     grey, orange = QColor('#9aa0a6'), QColor('#f67400')
     if on:
-        p.setBrush(orange)
+        p.setBrush(orange if mode == 'all' else QColor('#1d99f3'))
         p.setPen(Qt.NoPen)
         p.drawEllipse(QRectF(4, 4, 56, 56))
     else:
@@ -54,7 +67,7 @@ def icon(on):
     font.setBold(True)
     p.setFont(font)
     p.setPen(QColor('white') if on else grey)
-    p.drawText(pm.rect(), Qt.AlignCenter, 'Q')
+    p.drawText(pm.rect(), Qt.AlignCenter, 'V' if mode == 'video' else 'Q')
     p.end()
     return QIcon(pm)
 
@@ -67,11 +80,17 @@ class Tray:
         self.menu = QMenu()
         self.header = QAction()
         self.header.setEnabled(False)
-        self.toggle = QAction()
-        self.toggle.triggered.connect(self.switch)
+        self.group = QActionGroup(self.menu)   # one of the three is ticked
+        self.modes = {}
+        for mode, name in NAMES.items():
+            a = QAction(name, self.group)
+            a.setCheckable(True)
+            a.triggered.connect(lambda _checked=False, m=mode: self.switch(m))
+            self.modes[mode] = a
         quit_action = QAction('Close this icon', self.menu)
         quit_action.triggered.connect(app.quit)
-        for a in (self.header, self.toggle):
+        self.menu.addAction(self.header)
+        for a in self.modes.values():
             self.menu.addAction(a)
         self.menu.addSeparator()
         self.menu.addAction(quit_action)
@@ -84,21 +103,23 @@ class Tray:
         self.tray.show()
 
     def refresh(self):
-        on = STATE.exists()
+        mode = mode_now()
         busy = self.proc is not None
-        text = 'Quiet mode: on' if on else 'Quiet mode: off'
-        self.tray.setIcon(icon(on))
+        text = 'Quiet mode: ' + NAMES[mode].lower()
+        self.tray.setIcon(icon(mode))
         self.tray.setToolTip(text + (' (switching...)' if busy else ''))
         self.header.setText(text)
-        self.toggle.setText('Turn quiet mode off' if on else 'Turn quiet mode on')
-        self.toggle.setEnabled(not busy)
+        for m, a in self.modes.items():
+            a.setChecked(m == mode)
+            a.setEnabled(not busy)
 
-    def switch(self):
-        want = 'off' if STATE.exists() else 'on'
+    def switch(self, want):
+        if want == mode_now():
+            return self.refresh()
         if want == 'off' and QMessageBox.question(
                 None, 'Quiet mode', 'Turn quiet mode off?\n\nHDMI-CEC and the speakers come back, which may wake the TV.'
         ) != QMessageBox.Yes:
-            return
+            return self.refresh()
         self.proc = QProcess()
         self.proc.setProcessChannelMode(QProcess.MergedChannels)
         self.proc.finished.connect(self.done)

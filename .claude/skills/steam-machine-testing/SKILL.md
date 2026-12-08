@@ -38,9 +38,9 @@ commands where they run on the host.
 
 ## Quiet mode (someone is watching the TV)
 
-Turn quiet mode on before touching the real machine: `ssh steammachine bash -s -- on < scripts/quiet-mode.sh`
-(HDMI-CEC off, the Concept 8 off, sound to HDMI). `off` restores what was there when it was turned on: only when the
-user says so, because CEC may wake the TV. `status` shows `quiet mode: on|off`. It does not stop the picture: ask
+Turn quiet mode on before touching the real machine: `ssh steammachine bash -s -- all < scripts/quiet-mode.sh`
+(`all`: HDMI-CEC off, the Concept 8 off, sound to HDMI; `video`: only CEC off). `off` restores what was there when it was turned on: only when the
+user says so, because CEC may wake the TV. `status` shows the mode. It does not stop the picture: ask
 before a reboot or a gaming-session restart. `scripts/quiet-mode-tray.py --install` (both files in `~/projects`)
 puts an on/off icon in the KDE desktop's taskbar.
 
