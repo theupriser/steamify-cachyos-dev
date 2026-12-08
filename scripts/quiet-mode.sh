@@ -14,7 +14,13 @@ export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 UNITS=(cecd.service cec-audio-control.socket cec-audio-control.service steamos-manager-configure-cecd.service)
 MODULE=cros_ec_cec
 SPEAKERS="${QUIET_SPEAKERS:-concept_8}"
-STATE="${QUIET_STATE:-$HOME/.local/state/steamify-quiet-mode}"
+STATE="${QUIET_STATE:-$HOME/.config/quietmode/state}"
+# settings saved by the first version, in its old place: move them along
+OLD="$HOME/.local/state/steamify-quiet-mode"
+if [[ -z "${QUIET_STATE:-}" && -f "$OLD" && ! -f "$STATE" ]]; then
+    mkdir -p "$(dirname "$STATE")" && mv "$OLD" "$STATE"
+    [[ -f "$OLD.mode" ]] && mv "$OLD.mode" "$STATE.mode"
+fi
 BLACKLIST="${QUIET_BLACKLIST:-/etc/modprobe.d/99-steamify-quiet-mode.conf}"
 
 die() { echo "quiet-mode: $*" >&2; exit 1; }

@@ -3,23 +3,42 @@
 
 It only calls quiet-mode.sh (next to this file); the mode comes from that script's state files.
   quiet-mode-tray.py              run the tray icon
+  quiet-mode-tray.py video|all|off|status   the same switch on the command line
   quiet-mode-tray.py --install    start it at every desktop login (an autostart entry)
   quiet-mode-tray.py --uninstall
 Needs PySide6. Env: QUIET_MODE_SCRIPT, QUIET_STATE.
 """
 import os
+import subprocess
 import sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+FROZEN = getattr(sys, 'frozen', False)   # built into a binary: quiet-mode.sh is packed inside it
+HERE = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent
 SCRIPT = Path(os.environ.get('QUIET_MODE_SCRIPT', HERE / 'quiet-mode.sh'))
-STATE = Path(os.environ.get('QUIET_STATE', Path.home() / '.local/state/steamify-quiet-mode'))
+STATE = Path(os.environ.get('QUIET_STATE', Path.home() / '.config/quietmode/state'))
 AUTOSTART = Path.home() / '.config/autostart/steamify-quiet-mode-tray.desktop'
 
+
+
+def host_env():
+    """The environment for child processes: without the binary's own libraries."""
+    env = dict(os.environ)
+    if FROZEN:
+        original = env.pop('LD_LIBRARY_PATH_ORIG', None)
+        env.pop('LD_LIBRARY_PATH', None)
+        if original:
+            env['LD_LIBRARY_PATH'] = original
+    return env
+
+
+if len(sys.argv) > 1 and sys.argv[1] in ('video', 'all', 'off', 'status'):   # the command line, without the icon
+    sys.exit(subprocess.run(['/bin/bash', str(SCRIPT), sys.argv[1]], env=host_env()).returncode)
 if '--install' in sys.argv:
     AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
+    command = f'"{sys.executable}"' if FROZEN else f'/usr/bin/python3 "{Path(__file__).resolve()}"'
     AUTOSTART.write_text('[Desktop Entry]\nType=Application\nName=Quiet mode\n'
-                         f'Exec=/usr/bin/python3 "{Path(__file__).resolve()}"\nX-KDE-autostart-after=panel\n')
+                         f'Exec={command}\nX-KDE-autostart-after=panel\n')
     print(f'installed: {AUTOSTART}')
     sys.exit(0)
 if '--uninstall' in sys.argv:
@@ -27,7 +46,7 @@ if '--uninstall' in sys.argv:
     print('removed')
     sys.exit(0)
 
-from PySide6.QtCore import QLockFile, QProcess, QRectF, Qt, QTimer
+from PySide6.QtCore import QLockFile, QProcess, QProcessEnvironment, QRectF, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
@@ -121,6 +140,10 @@ class Tray:
         ) != QMessageBox.Yes:
             return self.refresh()
         self.proc = QProcess()
+        env = QProcessEnvironment()
+        for key, value in host_env().items():
+            env.insert(key, value)
+        self.proc.setProcessEnvironment(env)
         self.proc.setProcessChannelMode(QProcess.MergedChannels)
         self.proc.finished.connect(self.done)
         self.proc.start('/bin/bash', [str(SCRIPT), want])
