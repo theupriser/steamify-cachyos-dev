@@ -27,7 +27,8 @@ die() { echo "quiet-mode: $*" >&2; exit 1; }
 card() { pactl list cards short | awk -v p="$SPEAKERS" 'tolower($2) ~ tolower(p) { print $2; exit }'; }
 profile_of() { pactl list cards | awk -v c="$1" '$1 == "Name:" { f = ($2 == c) } f && /Active Profile:/ { print $3; exit }'; }
 mute_of() { pactl get-sink-mute "$1" 2>/dev/null | awk '{ print $2 }'; }
-module_loaded() { lsmod | grep -q "^$MODULE "; }
+# not `lsmod | grep -q`: with pipefail grep quitting early fails the pipe, and a loaded driver looks absent
+module_loaded() { grep -q "^$MODULE " < <(lsmod); }
 hdmi_sink() { pactl list sinks short | awk '$2 ~ /^alsa_output\..*hdmi/ { print $2; exit }'; }
 
 save() {
