@@ -9,6 +9,7 @@ yes_() { [[ "$(g "$1 && echo YES || echo NO" | tail -n 1)" == YES ]]; }   # a gu
 # The base image's package database is as old as the image: a full upgrade first, or packages the mirrors have dropped since (pyside6)
 # 404. (Only here: a partial sync in the other suites breaks installs, e.g. poppler vs poppler-glib.)
 g 'sudo pacman -Syu --noconfirm >/dev/null 2>&1; echo done' | tail -n 1 | grep -q done || fail "N2 upgrading the VM first"
+reboot_guest || fail "N2 no ssh after the upgrade reboot"   # a newer kernel removes the running one's modules (fake_nvidia needs modinfo)
 
 # N2: a locked pacman database: the run fails, says why and changes nothing (the pre-flight's own messages are checked in G1).
 g 'sudo touch /var/lib/pacman/db.lck'
