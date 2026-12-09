@@ -8,6 +8,12 @@ oldsf() { bash "$old" "$@" < /dev/null 2>&1 | sed 's/\x1b\[[0-9;]*m//g'; return 
 opts=gaming,theme,glyphs,single,launcher,notify,cec,machine,poweroff
 mods() { dkms status 2>/dev/null | grep -cE '(steamify-cros-ec-cec|steamify-fremont-poweroff|leds-valve-dkms).*installed'; }
 
+# 2.14.2 took the LED driver from the AUR. That package changed on 2026-11-29 (other folder and DKMS name), so a bundle run today
+# fails at it. Put the package's first version in place, as every 2.14.2 install of the time had it; the bundle sees it installed.
+sudo pacman -S --needed --noconfirm base-devel git >/dev/null 2>&1
+aur="$(mktemp -d)"
+git clone -q https://aur.archlinux.org/leds-valve-dkms-git.git "$aur/p" 2>/dev/null && git -C "$aur/p" checkout -q 38e2342 2>/dev/null &&
+    (cd "$aur/p" && makepkg -si --noconfirm >/tmp/u1-aur.txt 2>&1) || { skip "U1 could not build the AUR LED driver as of 2.14.2 (see /tmp/u1-aur.txt)"; exit 0; }
 info "U1 setting up the 2.14.2 state (the released bundle)..."
 oldsf --defaults --options "$opts" >/tmp/u1-old.txt; rc=$?
 [[ $rc -eq 0 ]] && pass "U1 2.14.2 applied, exit 0" || { fail "U1 2.14.2 apply: exit $rc: $(tail -n 3 /tmp/u1-old.txt | tr "\n" " ")"; exit 0; }
